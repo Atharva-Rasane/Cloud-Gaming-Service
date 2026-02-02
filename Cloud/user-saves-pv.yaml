@@ -1,0 +1,30 @@
+# ============================
+# User save-data PV / PVC
+# ============================
+apiVersion: v1
+kind: PersistentVolume
+metadata:
+  name: user-saves-pv
+spec:
+  capacity:
+    storage: 1Ti
+  accessModes:
+    - ReadWriteMany
+  persistentVolumeReclaimPolicy: Retain
+  nfs:
+    server: 10.184.40.194   # <--- NEW Filestore IP (usersaves-fs)
+    path: /usersaves        # <--- File share name on that instance
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: user-saves-pvc
+  namespace: cloud-gaming
+spec:
+  accessModes:
+    - ReadWriteMany
+  resources:
+    requests:
+      storage: 1Ti
+  volumeName: user-saves-pv
+  storageClassName: ""

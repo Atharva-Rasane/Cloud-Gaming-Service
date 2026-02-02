@@ -1,0 +1,28 @@
+apiVersion: v1
+kind: PersistentVolume
+metadata:
+  name: game-assets-pv
+spec:
+  capacity:
+    storage: 1Ti
+  accessModes:
+    - ReadWriteMany
+  persistentVolumeReclaimPolicy: Retain
+  # no storageClassName here => "" (empty), good for static NFS
+  nfs:
+    server: 172.31.242.34   # <-- your Filestore IP
+    path: /gameshare
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: game-assets-pvc
+  namespace: cloud-gaming
+spec:
+  accessModes:
+    - ReadWriteMany
+  resources:
+    requests:
+      storage: 1Ti
+  volumeName: game-assets-pv
+  storageClassName: ""   # IMPORTANT: match the static PV

@@ -1,0 +1,30 @@
+apiVersion: v1
+kind: Pod
+metadata:
+  name: storage-debugger
+  namespace: cloud-gaming
+spec:
+  restartPolicy: Never
+  containers:
+    - name: toolbox
+      image: debian:12-slim
+      command: ["sleep", "infinity"]
+      # or ["bash", "-c", "sleep infinity"] if you want bash
+      volumeMounts:
+        - name: game-assets
+          mountPath: /games
+        - name: user-saves
+          mountPath: /usersaves
+      # Optional but handy:
+      env:
+        - name: GAMES_ROOT
+          value: "/games"
+        - name: USER_SAVES_ROOT
+          value: "/usersaves"
+  volumes:
+    - name: game-assets
+      persistentVolumeClaim:
+        claimName: game-assets-pvc
+    - name: user-saves
+      persistentVolumeClaim:
+        claimName: user-saves-pvc

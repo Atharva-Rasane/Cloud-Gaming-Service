@@ -1,0 +1,198 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: cloud-gaming
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: session-manager-sa
+  namespace: cloud-gaming
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: session-manager-role
+  namespace: cloud-gaming
+rules:
+  - apiGroups: ["apps"]
+    resources: ["deployments"]
+    verbs: ["get", "list", "create", "patch", "delete"]
+  - apiGroups: [""]
+    resources: ["services"]
+    verbs: ["get", "list", "create", "patch", "delete"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: session-manager-rb
+  namespace: cloud-gaming
+subjects:
+  - kind: ServiceAccount
+    name: session-manager-sa
+    namespace: cloud-gaming
+roleRef:
+  kind: Role
+  name: session-manager-role
+  apiGroup: rbac.authorization.k8s.io
+---
+# ==========================
+# Redis (simple, in-cluster)
+# ==========================
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: redis
+  namespace: cloud-gaming
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: redis
+  template:
+    metadata:
+      labels:
+        app: redis
+    spec:
+      containers:
+        - name: redis
+          image: redis:7-alpine
+          imagePullPolicy: IfNotPresent
+          ports:
+            - containerPort: 6379
+          resources:
+            requests:
+              cpu: "50m"
+              memory: "64Mi"
+            limits:
+              cpu: "250m"
+              memory: "256Mi"
+          # For prod, mount a PVC here to persist data
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: redis
+  namespace: cloud-gaming
+spec:
+  type: ClusterIP
+  selector:
+    app: redis
+  ports:
+    - name: redis
+      port: 6379
+      targetPort: 6379
+---
+# ==================================
+# Session Manager Deployment/Service
+# ==================================
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: session-manager
+  namespace: cloud-gaming
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: session-manager
+  template:
+    metadata:
+      labels:
+        app: session-manager
+    spec:
+      serviceAccountName: session-manager-sa
+      containers:
+        - name: session-manager
+          image: atharvarasane/cloud-gaming-session-manager:b5
+          imagePullPolicy: IfNotPresent
+          resources:
+            requests:
+              cpu: "200m"
+              memory: "256Mi"
+            limits:
+              cpu: "500m"
+              memory: "512Mi"
+          env:
+            - name: SESSION_NAMESPACE
+              value: "cloud-gaming"
+            - name: GAME_PVC_NAME
+              value: "game-assets-pvc"   # existing PV for game binaries
+            - name: GAME_IMAGE
+              value: "us-central1-docker.pkg.dev/charged-mind-471216-t6/game-images/doom-webrtc-generic:v7"
+            - name: IDLE_TIMEOUT_SEC
+              value: "300"
+            - name: GAMES_ROOT
+              value: "/games"
+            - name: REDIS_URL
+              value: "redis://redis:6379/0"
+
+            # NEW: saves PVC + suggested HOME root for game pods
+            - name: USER_SAVES_PVC_NAME
+              value: "user-saves-pvc"
+            - name: USER_HOME_ROOT
+              value: "/home/gamer"
+              # session-manager code should:
+              # - mount user-saves-pvc at USER_HOME_ROOT
+              #   with subPath: "<userId>" or "<userId>/<gameId>"
+              # - set HOME=USER_HOME_ROOT in the game pod
+
+          ports:
+            - containerPort: 8080
+              name: http
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: session-manager
+  namespace: cloud-gaming
+spec:
+  type: LoadBalancer
+  selector:
+    app: session-manager
+  ports:
+    - name: http
+      port: 80
+      targetPort: http
+---
+# ==================
+# Idle Reaper Deploy
+# ==================
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: idle-reaper
+  namespace: cloud-gaming
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: idle-reaper
+  template:
+    metadata:
+      labels:
+        app: idle-reaper
+    spec:
+      serviceAccountName: session-manager-sa
+      containers:
+        - name: idle-reaper
+          image: atharvarasane/cloud-gaming-idle-reaper:v4
+          imagePullPolicy: IfNotPresent
+          resources:
+            requests:
+              cpu: "50m"
+              memory: "128Mi"
+            limits:
+              cpu: "200m"
+              memory: "256Mi"
+          env:
+            - name: SESSION_NAMESPACE
+              value: "cloud-gaming"
+            - name: REDIS_URL
+              value: "redis://redis:6379/0"
+            - name: IDLE_TIMEOUT_SEC
+              value: "300"
+            - name: CHECK_INTERVAL_SEC
+              value: "30"
+            - name: IDLE_ENDPOINT
+              value: "/idleTime"
